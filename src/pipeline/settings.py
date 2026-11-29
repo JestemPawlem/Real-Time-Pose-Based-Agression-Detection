@@ -1,4 +1,3 @@
-
 from dataclasses import asdict, dataclass, field
 
 from src.config import POSE_WEIGHTS_PATH

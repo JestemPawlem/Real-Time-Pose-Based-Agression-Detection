@@ -67,7 +67,9 @@ def main():
             break
         h, w = frame.shape[:2]
 
-        result = model.track(frame, persist=True, tracker='bytetrack.yaml', conf=DET_CONF, verbose=False)[0]
+        result = model.track(
+            frame, persist=True, tracker='bytetrack.yaml', conf=DET_CONF, verbose=False
+        )[0]
         buffer.append(get_persons(result, w, h))
 
         img = result.plot()
