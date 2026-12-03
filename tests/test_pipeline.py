@@ -1,9 +1,15 @@
 import numpy as np
 import pytest
 
-from src.pipeline.cache import check_config, load_manifest, output_path
+from src.pipeline.cache import ClipItem, build_cache, check_config, load_manifest, output_path
 from src.pipeline.interpolation import interpolate_track
-from src.pipeline.normalization import normalize_track
+from src.pipeline.normalization import (
+    L_HIP,
+    L_SHOULDER,
+    R_HIP,
+    R_SHOULDER,
+    normalize_track,
+)
 from src.pipeline.pose import filter_by_confidence
 from src.pipeline.settings import NUM_JOINTS, PipelineConfig
 from src.pipeline.tensor import build_window, clip_to_tensor, select_persons
@@ -11,9 +17,16 @@ from src.pipeline.windows import window_starts
 
 FRAME = (320, 240)
 
+MANIFEST = (
+    'split,label,relative_path,source_group,width,height,fps,frame_count,duration_sec\n'
+    'train,Fight,train/Fight/abc_0.avi,abc,640,360,30.0,150,5.0\n'
+    'test,NonFight,val/NonFight/xyz_1.avi,xyz,1280,720,30.0,150,5.0\n'
+)
 
-def make_track(n_frames, present=None, x=100.0, y=80.0, conf=0.9):
-    tr = np.full((n_frames, NUM_JOINTS, 3), np.nan, np.float32)
+
+def make_track(n_frames, present=None, x=100.0, y=80.0, conf=0.9, *, nan: bool = True):
+    fill = np.nan if nan else 0.0
+    tr = np.full((n_frames, NUM_JOINTS, 3), fill, np.float32)
     for f in range(n_frames) if present is None else present:
         tr[f, :, 0] = x + f
         tr[f, :, 1] = y
@@ -22,8 +35,18 @@ def make_track(n_frames, present=None, x=100.0, y=80.0, conf=0.9):
 
 
 @pytest.fixture
-def cfg():
-    return PipelineConfig(window_t=16, window_stride=8, max_persons=2, max_gap=3)
+def cfg(request):
+    norm = getattr(request, 'param', 'isotropic')
+    return PipelineConfig(
+        window_t=16, window_stride=8, max_persons=2, max_gap=3, normalization=norm
+    )
+
+
+@pytest.fixture
+def manifest_file(tmp_path):
+    path = tmp_path / 'splits.csv'
+    path.write_text(MANIFEST, encoding='utf-8')
+    return path
 
 
 # --- #16 sliding window ---
@@ -58,6 +81,7 @@ def test_tensor_shape_and_dtype(cfg):
     assert not np.isnan(t).any()
 
 
+@pytest.mark.parametrize('cfg', ['image'], indirect=True)
 def test_channels_order_x_y_conf(cfg):
     t = clip_to_tensor({1: make_track(16, x=160, y=120, conf=0.8)}, 16, FRAME, cfg)
     assert t[0, 0, 0, 0, 0] == pytest.approx(160 / 320 - 0.5)
@@ -86,15 +110,15 @@ def test_short_clip_padded_with_zeros(cfg):
 
 def test_select_most_visible_persons():
     tracks = {
-        1: np.nan_to_num(make_track(16, present=range(4))),
-        2: np.nan_to_num(make_track(16)),
-        3: np.nan_to_num(make_track(16, conf=0.5)),
+        1: make_track(16, present=range(4), nan=False),
+        2: make_track(16, nan=False),
+        3: make_track(16, conf=0.5, nan=False),
     }
     assert select_persons(tracks, 0, 16, 2) == [2, 3]
 
 
 def test_build_window_places_person_in_slot(cfg):
-    w = build_window({7: np.nan_to_num(make_track(16))}, 0, cfg)
+    w = build_window({7: make_track(16, nan=False)}, 0, cfg)
     assert w.shape == (3, 16, NUM_JOINTS, 2)
     assert np.all(w[2, :, :, 0] > 0)
 
@@ -120,22 +144,38 @@ def test_interpolation_keeps_missing_joint_zero():
 
 # --- #15 normalization ---
 def test_normalize_image_range_and_zeros():
-    out = normalize_track(np.nan_to_num(make_track(5, present=[0, 1, 2])), FRAME, 'image')
+    out = normalize_track(make_track(5, present=[0, 1, 2], nan=False), FRAME, 'image')
     assert np.all(np.abs(out[:3, :, :2]) <= 0.5)
     assert np.all(out[3:] == 0)
+
+
+def test_normalize_isotropic_preserves_aspect_ratio():
+    tr = np.zeros((1, NUM_JOINTS, 3), np.float32)
+    tr[..., 2] = 1.0
+    tr[0, 0, :2] = (200, 160)
+    out = normalize_track(tr, FRAME, 'isotropic')
+    assert out[0, 0, 0] == pytest.approx(40 / 320)
+    assert out[0, 0, 1] == pytest.approx(40 / 320)
 
 
 def test_normalize_center_hips():
     tr = np.zeros((3, NUM_JOINTS, 3), np.float32)
     tr[..., 2] = 1.0
-    tr[:, 11, :2] = (90, 200)
-    tr[:, 12, :2] = (110, 200)
-    tr[:, 5, :2] = (90, 100)
-    tr[:, 6, :2] = (110, 100)
+    tr[:, L_HIP, :2] = (90, 200)
+    tr[:, R_HIP, :2] = (110, 200)
+    tr[:, L_SHOULDER, :2] = (90, 100)
+    tr[:, R_SHOULDER, :2] = (110, 100)
     out = normalize_track(tr, FRAME, 'center_hips')
-    hip_mid = (out[0, 11, :2] + out[0, 12, :2]) / 2
+    hip_mid = (out[0, L_HIP, :2] + out[0, R_HIP, :2]) / 2
     assert hip_mid == pytest.approx([0.0, 0.0], abs=1e-6)
-    assert out[0, 5, 1] == pytest.approx(-1.0)
+    assert out[0, L_SHOULDER, 1] == pytest.approx(-1.0)
+
+
+def test_normalize_center_hips_falls_back_when_hips_missing():
+    tr = make_track(3, x=160, y=120, conf=1.0, nan=False)
+    tr[:, [L_HIP, R_HIP]] = 0.0
+    out = normalize_track(tr, FRAME, 'center_hips')
+    assert out[0, 0, :2] == pytest.approx([0.0, 0.0])
 
 
 def test_normalize_unknown_mode():
@@ -149,36 +189,44 @@ def test_filter_by_confidence():
     kpts[0, 3, 2] = 0.1
     k, _, ids = filter_by_confidence(kpts, np.array([0.9, 0.2], np.float32), cfg, np.array([1, 2]))
     assert k.shape[0] == 1
+    assert ids is not None
     assert list(ids) == [1]
     assert np.all(k[0, 3] == 0)
     assert kpts[0, 3, 2] == pytest.approx(0.1)
 
 
-MANIFEST = (
-    'split,label,relative_path,source_group,width,height,fps,frame_count,duration_sec\n'
-    'train,Fight,train/Fight/abc_0.avi,abc,640,360,30.0,150,5.0\n'
-    'test,NonFight,val/NonFight/xyz_1.avi,xyz,1280,720,30.0,150,5.0\n'
-)
-
-
-def test_load_manifest(tmp_path):
-    manifest = tmp_path / 'splits.csv'
-    manifest.write_text(MANIFEST, encoding='utf-8')
-    items = load_manifest(manifest, tmp_path / 'raw')
+def test_load_manifest(manifest_file, tmp_path):
+    items = load_manifest(manifest_file, tmp_path / 'raw')
     assert [(i.split, i.label) for i in items] == [('train', 1), ('test', 0)]
     assert items[1].video == tmp_path / 'raw' / 'val' / 'NonFight' / 'xyz_1.avi'
-    assert len(load_manifest(manifest, tmp_path / 'raw', splits=['test'])) == 1
+    assert len(load_manifest(manifest_file, tmp_path / 'raw', splits=['test'])) == 1
 
 
-def test_output_path(tmp_path):
-    manifest = tmp_path / 'splits.csv'
-    manifest.write_text(MANIFEST, encoding='utf-8')
-    item = load_manifest(manifest, tmp_path)[1]
+def test_output_path(manifest_file, tmp_path):
+    item = load_manifest(manifest_file, tmp_path)[1]
     assert output_path(tmp_path / 'cache', item, 'npy') == tmp_path / 'cache/test/0/xyz_1.npy'
 
 
 def test_check_config_blocks_mixed_settings(tmp_path):
     check_config(tmp_path, PipelineConfig(), overwrite=False)
-    check_config(tmp_path, PipelineConfig(device='cpu'), overwrite=False)  # device is ignored
+    check_config(tmp_path, PipelineConfig(device='cpu'), overwrite=False)
     with pytest.raises(RuntimeError):
         check_config(tmp_path, PipelineConfig(window_t=32), overwrite=False)
+
+
+def test_build_cache_merges_index_on_partial_runs(tmp_path, monkeypatch):
+    cfg = PipelineConfig(window_t=16, window_stride=8)
+    fake_tensor = np.zeros((2, 3, 16, NUM_JOINTS, 2), np.float32)
+
+    monkeypatch.setattr('src.pipeline.cache.get_video_metadata', lambda _: object())
+    monkeypatch.setattr('src.pipeline.cache.track_video', lambda m, p, c: ({}, FRAME, 16))
+    monkeypatch.setattr('src.pipeline.cache.clip_to_tensor', lambda *a: fake_tensor)
+
+    item_train = ClipItem(tmp_path / 'a.avi', 'train/Fight/a.avi', 'train', 1, 'a')
+    item_val = ClipItem(tmp_path / 'b.avi', 'val/NonFight/b.avi', 'val', 0, 'b')
+
+    build_cache([item_train], None, cfg, tmp_path / 'cache')
+    index_file = build_cache([item_val], None, cfg, tmp_path / 'cache')
+
+    lines = index_file.read_text(encoding='utf-8').strip().splitlines()
+    assert len(lines) == 3

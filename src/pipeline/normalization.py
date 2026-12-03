@@ -24,6 +24,7 @@ def normalize_track(
         scale = max(float(max(w, h)), 1.0)
         out[..., 0] = np.where(valid, (out[..., 0] - w / 2) / scale, 0.0)
         out[..., 1] = np.where(valid, (out[..., 1] - h / 2) / scale, 0.0)
+        return out
 
     hips_ok = valid[:, L_HIP] & valid[:, R_HIP]
     if not hips_ok.any():
