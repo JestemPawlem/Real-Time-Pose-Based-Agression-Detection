@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 
 from src.pipeline.settings import PipelineConfig
 from src.pipeline.tensor import clip_to_tensor
@@ -31,22 +30,29 @@ def load_manifest(
     manifest_path: Path, raw_dir: Path, splits: list[str] | None = None
 ) -> list[ClipItem]:
     """Read the split manifest (src/data/split_dataset.py) into clip items."""
-    df = pd.read_csv(manifest_path)
-    if splits:
-        df = df[df['split'].isin(splits)]
-    unknown = set(df['label']) - set(LABEL_TO_INT)
-    if unknown:
-        raise ValueError(f'Unknown labels in manifest: {sorted(unknown)}')
-    return [
-        ClipItem(
-            video=raw_dir / row.relative_path,
-            relative_path=row.relative_path,
-            split=row.split,
-            label=LABEL_TO_INT[row.label],
-            source_group=row.source_group,
-        )
-        for row in df.itertuples(index=False)
-    ]
+    allowed_splits = set(splits) if splits else None
+    items: list[ClipItem] = []
+
+    with manifest_path.open(encoding='utf-8', newline='') as f:
+        for row in csv.DictReader(f):
+            split = row['split']
+            if allowed_splits and split not in allowed_splits:
+                continue
+            label_name = row['label']
+            if label_name not in LABEL_TO_INT:
+                raise ValueError(f'Unknown label in manifest: {label_name!r}')
+            rel_path = row['relative_path']
+            items.append(
+                ClipItem(
+                    video=raw_dir / rel_path,
+                    relative_path=rel_path,
+                    split=split,
+                    label=LABEL_TO_INT[label_name],
+                    source_group=row['source_group'],
+                )
+            )
+
+    return items
 
 
 def output_path(cache_dir: Path, item: ClipItem, fmt: str) -> Path:
@@ -63,6 +69,16 @@ def save_tensor(path: Path, tensor: np.ndarray, fmt: str) -> None:
         torch.save(torch.from_numpy(tensor), path)
     else:
         raise ValueError(f'Unknown cache format: {fmt}')
+
+
+def _read_n_windows(path: Path, fmt: str) -> int:
+    if fmt == 'npy':
+        return int(np.load(path, mmap_mode='r').shape[0])
+    if fmt == 'pt':
+        import torch
+
+        return int(torch.load(path, map_location='cpu', weights_only=True).shape[0])
+    raise ValueError(f'Unknown cache format: {fmt}')
 
 
 def check_config(cache_dir: Path, cfg: PipelineConfig, overwrite: bool) -> None:
@@ -94,7 +110,7 @@ def build_cache(
 
     check_config(cache_dir, cfg, overwrite)
     seen: set[Path] = set()
-    rows: list[dict] = []
+    rows: list[dict[str, str | int]] = []
     skipped = 0
 
     for item in tqdm(items, desc='Skeleton cache', unit='clip'):
@@ -104,9 +120,7 @@ def build_cache(
         seen.add(path)
 
         if path.exists() and not overwrite:
-            n_windows = (
-                int(np.load(path, mmap_mode='r').shape[0]) if cfg.cache_format == 'npy' else None
-            )
+            n_windows = _read_n_windows(path, cfg.cache_format)
         else:
             if get_video_metadata(item.video) is None:
                 logger.warning('Skipping unreadable video: %s', item.video)
@@ -120,7 +134,7 @@ def build_cache(
                 skipped += 1
                 continue
             save_tensor(path, tensor, cfg.cache_format)
-            n_windows = tensor.shape[0]
+            n_windows = int(tensor.shape[0])
 
         rows.append(
             {
@@ -134,10 +148,19 @@ def build_cache(
         )
 
     index_file = cache_dir / 'index.csv'
+    merged: dict[str, dict[str, str | int]] = {}
+    if index_file.exists() and not overwrite:
+        with index_file.open(encoding='utf-8', newline='') as f:
+            for existing in csv.DictReader(f):
+                merged[existing['path']] = existing
+    for row in rows:
+        merged[str(row['path'])] = row
+
+    ordered_rows = sorted(merged.values(), key=lambda r: (str(r['split']), str(r['path'])))
     with index_file.open('w', newline='', encoding='utf-8') as f:
         writer = csv.DictWriter(f, fieldnames=INDEX_COLUMNS)
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(ordered_rows)
 
     logger.info('Cached %d clips (%d skipped) -> %s', len(rows), skipped, index_file)
     return index_file

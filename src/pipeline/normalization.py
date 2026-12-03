@@ -1,7 +1,7 @@
 import numpy as np
 
 L_SHOULDER, R_SHOULDER, L_HIP, R_HIP = 5, 6, 11, 12
-NORMALIZATION_MODES = ('image', 'center_hips')
+NORMALIZATION_MODES = ('image', 'isotropic', 'center_hips')
 
 
 def normalize_track(
@@ -17,6 +17,13 @@ def normalize_track(
         w, h = frame_size
         out[..., 0] = np.where(valid, out[..., 0] / w - 0.5, 0.0)
         out[..., 1] = np.where(valid, out[..., 1] / h - 0.5, 0.0)
+        return out
+
+    if mode == 'isotropic':
+        w, h = frame_size
+        scale = max(float(max(w, h)), 1.0)
+        out[..., 0] = np.where(valid, (out[..., 0] - w / 2) / scale, 0.0)
+        out[..., 1] = np.where(valid, (out[..., 1] - h / 2) / scale, 0.0)
         return out
 
     hips_ok = valid[:, L_HIP] & valid[:, R_HIP]

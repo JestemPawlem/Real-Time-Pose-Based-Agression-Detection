@@ -17,7 +17,7 @@ class PipelineConfig:
     tracker: str = 'bytetrack.yaml'
     min_track_frames: int = 5
     max_gap: int = 10
-    normalization: str = 'image'
+    normalization: str = 'isotropic'
     window_t: int = 64
     window_stride: int = 32
     max_persons: int = 2

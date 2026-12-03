@@ -37,6 +37,8 @@ def track_video(
         if ids is None:
             continue
         kpts, _, ids = filter_by_confidence(kpts, box_conf, cfg, ids)
+        if ids is None:
+            continue
         for tid, k in zip(ids.tolist(), kpts, strict=True):
             per_id.setdefault(tid, {})[frame_idx] = k
 
