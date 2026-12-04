@@ -1,6 +1,7 @@
 import numpy as np
 
-from src.pipeline.settings import NUM_JOINTS, PipelineConfig
+from src.pipeline.settings import PipelineConfig
+from src.skeleton import NUM_JOINTS
 from src.utils import get_logger
 
 logger = get_logger(__name__)

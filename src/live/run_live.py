@@ -58,7 +58,7 @@ def predict(x):
 
 def main():
     model = YOLO(str(POSE_WEIGHTS_PATH))
-    cap = cv2.VideoCapture(1, cv2.CAP_MSMF)
+    cap = cv2.VideoCapture(SOURCE)
     buffer = deque(maxlen=WINDOW_T)
 
     while True:

@@ -2,9 +2,10 @@ import numpy as np
 
 from src.pipeline.interpolation import interpolate_track
 from src.pipeline.normalization import normalize_track
-from src.pipeline.settings import NUM_CHANNELS, NUM_JOINTS, PipelineConfig
+from src.pipeline.settings import PipelineConfig
 from src.pipeline.tracking import Tracks
 from src.pipeline.windows import window_starts
+from src.skeleton import NUM_CHANNELS, NUM_JOINTS
 
 
 def prepare_tracks(tracks: Tracks, frame_size: tuple[int, int], cfg: PipelineConfig) -> Tracks:

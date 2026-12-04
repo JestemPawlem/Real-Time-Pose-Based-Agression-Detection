@@ -2,9 +2,6 @@ from dataclasses import asdict, dataclass, field
 
 from src.config import POSE_WEIGHTS_PATH
 
-NUM_JOINTS = 17  # V - COCO keypoints
-NUM_CHANNELS = 3  # C - x, y, confidence
-
 
 @dataclass(kw_only=True)
 class PipelineConfig:
