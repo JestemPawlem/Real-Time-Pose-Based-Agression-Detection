@@ -1,6 +1,7 @@
 import numpy as np
 
-L_SHOULDER, R_SHOULDER, L_HIP, R_HIP = 5, 6, 11, 12
+from src.skeleton import Joint
+
 NORMALIZATION_MODES = ('image', 'isotropic', 'center_hips')
 
 
@@ -26,16 +27,16 @@ def normalize_track(
         out[..., 1] = np.where(valid, (out[..., 1] - h / 2) / scale, 0.0)
         return out
 
-    hips_ok = valid[:, L_HIP] & valid[:, R_HIP]
+    hips_ok = valid[:, Joint.L_HIP] & valid[:, Joint.R_HIP]
     if not hips_ok.any():
         return normalize_track(track, frame_size, 'image')
 
-    hip_mid = (out[:, L_HIP, :2] + out[:, R_HIP, :2]) / 2
+    hip_mid = (out[:, Joint.L_HIP, :2] + out[:, Joint.R_HIP, :2]) / 2
     center = np.median(hip_mid[hips_ok], axis=0)
 
-    both = hips_ok & valid[:, L_SHOULDER] & valid[:, R_SHOULDER]
+    both = hips_ok & valid[:, Joint.L_SHOULDER] & valid[:, Joint.R_SHOULDER]
     if both.any():
-        sh_mid = (out[:, L_SHOULDER, :2] + out[:, R_SHOULDER, :2]) / 2
+        sh_mid = (out[:, Joint.L_SHOULDER, :2] + out[:, Joint.R_SHOULDER, :2]) / 2
         scale = float(np.median(np.linalg.norm(sh_mid[both] - hip_mid[both], axis=1)))
     else:
         scale = float(max(frame_size)) / 4

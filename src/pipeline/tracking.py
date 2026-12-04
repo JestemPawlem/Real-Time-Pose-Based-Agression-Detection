@@ -3,7 +3,8 @@ from pathlib import Path
 import numpy as np
 
 from src.pipeline.pose import filter_by_confidence, result_to_arrays
-from src.pipeline.settings import NUM_JOINTS, PipelineConfig
+from src.pipeline.settings import PipelineConfig
+from src.skeleton import NUM_JOINTS
 from src.utils import get_logger
 
 logger = get_logger(__name__)

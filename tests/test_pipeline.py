@@ -3,17 +3,12 @@ import pytest
 
 from src.pipeline.cache import ClipItem, build_cache, check_config, load_manifest, output_path
 from src.pipeline.interpolation import interpolate_track
-from src.pipeline.normalization import (
-    L_HIP,
-    L_SHOULDER,
-    R_HIP,
-    R_SHOULDER,
-    normalize_track,
-)
+from src.pipeline.normalization import normalize_track
 from src.pipeline.pose import filter_by_confidence
-from src.pipeline.settings import NUM_JOINTS, PipelineConfig
+from src.pipeline.settings import PipelineConfig
 from src.pipeline.tensor import build_window, clip_to_tensor, select_persons
 from src.pipeline.windows import window_starts
+from src.skeleton import NUM_JOINTS, Joint
 
 FRAME = (320, 240)
 
@@ -161,19 +156,19 @@ def test_normalize_isotropic_preserves_aspect_ratio():
 def test_normalize_center_hips():
     tr = np.zeros((3, NUM_JOINTS, 3), np.float32)
     tr[..., 2] = 1.0
-    tr[:, L_HIP, :2] = (90, 200)
-    tr[:, R_HIP, :2] = (110, 200)
-    tr[:, L_SHOULDER, :2] = (90, 100)
-    tr[:, R_SHOULDER, :2] = (110, 100)
+    tr[:, Joint.L_HIP, :2] = (90, 200)
+    tr[:, Joint.R_HIP, :2] = (110, 200)
+    tr[:, Joint.L_SHOULDER, :2] = (90, 100)
+    tr[:, Joint.R_SHOULDER, :2] = (110, 100)
     out = normalize_track(tr, FRAME, 'center_hips')
-    hip_mid = (out[0, L_HIP, :2] + out[0, R_HIP, :2]) / 2
+    hip_mid = (out[0, Joint.L_HIP, :2] + out[0, Joint.R_HIP, :2]) / 2
     assert hip_mid == pytest.approx([0.0, 0.0], abs=1e-6)
-    assert out[0, L_SHOULDER, 1] == pytest.approx(-1.0)
+    assert out[0, Joint.L_SHOULDER, 1] == pytest.approx(-1.0)
 
 
 def test_normalize_center_hips_falls_back_when_hips_missing():
     tr = make_track(3, x=160, y=120, conf=1.0, nan=False)
-    tr[:, [L_HIP, R_HIP]] = 0.0
+    tr[:, [Joint.L_HIP, Joint.R_HIP]] = 0.0
     out = normalize_track(tr, FRAME, 'center_hips')
     assert out[0, 0, :2] == pytest.approx([0.0, 0.0])
 
