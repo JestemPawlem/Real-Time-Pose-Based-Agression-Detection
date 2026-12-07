@@ -21,9 +21,7 @@ def main() -> None:
     parser.add_argument('--manifest', type=Path, default=SPLIT_MANIFEST_PATH)
     parser.add_argument('--raw-dir', type=Path, default=RAW_DATA_DIR)
     parser.add_argument('--out', type=Path, default=SKELETON_CACHE_DIR)
-    parser.add_argument(
-        '--weights', type=str, default=None, help='default: weights/yolov8n-pose.pt'
-    )
+    parser.add_argument('--weights', type=str, default=None)
     parser.add_argument('--device', type=str, default=None, help="e.g. 0 or 'cpu'")
     parser.add_argument('--splits', nargs='+', default=None, help='e.g. train val')
     parser.add_argument('--limit', type=int, default=None, help='process only the first N clips')
