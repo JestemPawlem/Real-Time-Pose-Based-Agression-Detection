@@ -1,9 +1,17 @@
+data:
+  cache_dir: data/processed/skeletons
+  batch_size: 32
+  num_workers: 0
+  pin_memory: true
+  preload: true
+  train_min_active_ratio: 0.01
+
 model:
-  graph_strategy: spatial
+  graph_strategy: spatial      # spatial | uniform
   temporal_kernel: 9
   dropout: 0.3
   edge_importance: true
-  person_pooling: max
+  person_pooling: max          # max | mean
   layers:
     - [64, 1]
     - [64, 1]
@@ -14,7 +22,6 @@ model:
 
 train:
   epochs: 50
-  batch_size: 32
   lr: 0.001
   weight_decay: 0.0005
   seed: 42
