@@ -47,3 +47,10 @@ scheduler:
   mode: min            # plateau only (min for val_loss, max for val_f1/auc)
   patience: 5          # plateau only
   factor: 0.5          # plateau only
+
+wandb:
+  enabled: true
+  project: aggression-detection
+  entity: null
+  run_name: null
+  tags: [stgcn, rwf2000]
