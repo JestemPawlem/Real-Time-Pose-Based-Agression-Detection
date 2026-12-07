@@ -1,0 +1,20 @@
+model:
+  graph_strategy: spatial
+  temporal_kernel: 9
+  dropout: 0.3
+  edge_importance: true
+  person_pooling: max
+  layers:
+    - [64, 1]
+    - [64, 1]
+    - [128, 2]
+    - [128, 1]
+    - [256, 2]
+    - [256, 1]
+
+train:
+  epochs: 50
+  batch_size: 32
+  lr: 0.001
+  weight_decay: 0.0005
+  seed: 42

@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,7 +57,11 @@ def load_manifest(
 
 
 def output_path(cache_dir: Path, item: ClipItem, fmt: str) -> Path:
-    return cache_dir / item.split / str(item.label) / f'{Path(item.relative_path).stem}.{fmt}'
+    stem = Path(item.relative_path).stem
+    if len(stem) > 80:
+        digest = hashlib.sha1(item.relative_path.encode('utf-8')).hexdigest()[:10]
+        stem = f'{stem[:40]}_{digest}'
+    return cache_dir / item.split / str(item.label) / f'{stem}.{fmt}'
 
 
 def save_tensor(path: Path, tensor: np.ndarray, fmt: str) -> None:
