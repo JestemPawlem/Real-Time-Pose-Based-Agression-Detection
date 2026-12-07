@@ -32,3 +32,18 @@ train:
   lr: 0.001
   weight_decay: 0.0005
   seed: 42
+
+loss:
+  name: bce            # bce | focal
+  alpha: -1.0          # focal only (< 0 disables class weighting for 50/50 datasets)
+  gamma: 2.0           # focal focusing parameter
+  pos_weight: null     # bce only (e.g. > 1.0 to prioritize recall on Fight)
+
+scheduler:
+  name: cosine         # cosine | plateau | none
+  warmup_epochs: 5     # cosine only
+  warmup_start_factor: 0.1
+  min_lr: 0.00001
+  mode: min            # plateau only (min for val_loss, max for val_f1/auc)
+  patience: 5          # plateau only
+  factor: 0.5          # plateau only
