@@ -52,13 +52,14 @@ class STGCNConfig:
         return cls(**data)
 
     @classmethod
-    def from_yaml(cls, path: Path) -> 'STGCNConfig':
-        raw = yaml.safe_load(path.read_text(encoding='utf-8'))
+    def from_yaml(cls, path: str | Path) -> 'STGCNConfig':
+        yaml_path = Path(path)
+        raw = yaml.safe_load(yaml_path.read_text(encoding='utf-8'))
         if not isinstance(raw, dict):
-            raise ValueError(f'Expected a YAML mapping in {path}')
+            raise ValueError(f'Expected a YAML mapping in {yaml_path}')
         section = raw.get('model', raw)
         if not isinstance(section, dict):
-            raise ValueError(f'Expected "model" section to be a mapping in {path}')
+            raise ValueError(f'Expected "model" section to be a mapping in {yaml_path}')
         return cls.from_dict(section)
 
     def to_dict(self) -> dict[str, Any]:
@@ -173,7 +174,7 @@ class STGCN(nn.Module):
         self.head = nn.Linear(c_in, self.cfg.num_classes)
 
     @classmethod
-    def from_yaml(cls, path: Path) -> 'STGCN':
+    def from_yaml(cls, path: str | Path) -> 'STGCN':
         return cls(STGCNConfig.from_yaml(path))
 
     def _pool_persons(self, feat: torch.Tensor, active: torch.Tensor) -> torch.Tensor:
