@@ -19,7 +19,11 @@ from src.data.augmentations import AugmentConfig, SkeletonAugment
 from src.data.dataset import DataConfig, create_dataloaders
 from src.models.stgcn import STGCN, STGCNConfig
 from src.training.loss import LossConfig, build_loss
-from src.training.metrics import compute_classification_metrics
+from src.training.metrics import (
+    aggregate_clip_predictions,
+    compute_classification_metrics,
+    find_best_threshold,
+)
 from src.training.scheduler import SchedulerConfig, build_scheduler
 from src.utils import get_logger
 
@@ -174,14 +178,14 @@ def train_one_epoch(
 
 
 @torch.no_grad()
-def evaluate(
+def _collect_predictions(
     model: nn.Module,
     loader: DataLoader[tuple[torch.Tensor, torch.Tensor, str]],
     criterion: nn.Module,
     device: torch.device,
     *,
     use_amp: bool,
-) -> dict[str, float]:
+) -> tuple[float, np.ndarray, np.ndarray, list[str]]:
     model.eval()
     total_loss = 0.0
     total_samples = 0
@@ -204,12 +208,29 @@ def evaluate(
         all_probs.append(torch.sigmoid(logits.float()).cpu().numpy())
         all_clip_ids.extend(clip_ids)
 
-    metrics = compute_classification_metrics(
-        np.concatenate(all_targets),
-        np.concatenate(all_probs),
-        clip_ids=all_clip_ids,
+    avg_loss = total_loss / max(total_samples, 1)
+    return avg_loss, np.concatenate(all_targets), np.concatenate(all_probs), all_clip_ids
+
+
+def evaluate(
+    model: nn.Module,
+    loader: DataLoader[tuple[torch.Tensor, torch.Tensor, str]],
+    criterion: nn.Module,
+    device: torch.device,
+    *,
+    use_amp: bool,
+    threshold: float = 0.5,
+) -> dict[str, float]:
+    avg_loss, targets, probs, clip_ids = _collect_predictions(
+        model, loader, criterion, device, use_amp=use_amp
     )
-    metrics['loss'] = total_loss / max(total_samples, 1)
+    metrics = compute_classification_metrics(
+        targets,
+        probs,
+        clip_ids=clip_ids,
+        threshold=threshold,
+    )
+    metrics['loss'] = avg_loss
     return metrics
 
 
@@ -219,6 +240,7 @@ def _save_checkpoint(
     cfg: ExperimentConfig,
     epoch: int,
     metrics: dict[str, float],
+    threshold: float = 0.5,
 ) -> None:
     torch.save(
         {
@@ -226,6 +248,7 @@ def _save_checkpoint(
             'model_state_dict': model.state_dict(),
             'config': cfg.to_dict(),
             'val_metrics': metrics,
+            'threshold': threshold,
         },
         path,
     )
@@ -361,15 +384,51 @@ def run_training(cfg: ExperimentConfig, device_str: str | None = None) -> dict[s
 
         _save_checkpoint(run_dir / 'last.pt', model, cfg, epoch, last_val_metrics)
 
-        # Evaluate best checkpoint on the held-out test set
+        # Load best checkpoint, tune decision threshold on val, then evaluate on test
+        best_threshold = 0.5
         if best_ckpt.exists():
             ckpt = torch.load(best_ckpt, map_location=device, weights_only=True)
             model.load_state_dict(ckpt['model_state_dict'])
-        test_metrics = evaluate(model, loaders['test'], criterion, device, use_amp=use_amp)
+
+            val_loss, val_targets, val_probs, val_clip_ids = _collect_predictions(
+                model, loaders['val'], criterion, device, use_amp=use_amp
+            )
+            val_clip_y, val_clip_p = aggregate_clip_predictions(
+                val_targets, val_probs, val_clip_ids
+            )
+            best_threshold = find_best_threshold(val_clip_y, val_clip_p)
+
+            tuned_val_metrics = compute_classification_metrics(
+                val_targets, val_probs, clip_ids=val_clip_ids, threshold=best_threshold
+            )
+            tuned_val_metrics['loss'] = val_loss
+            ckpt['threshold'] = best_threshold
+            ckpt['val_metrics'] = tuned_val_metrics
+            torch.save(ckpt, best_ckpt)
+
+            logger.info(
+                'Tuned threshold on val (best epoch %d): thr=%.2f | '
+                'val clip_acc=%.3f clip_f1=%.3f clip_auc=%.3f',
+                best_epoch,
+                best_threshold,
+                tuned_val_metrics['clip_acc'],
+                tuned_val_metrics['clip_f1'],
+                tuned_val_metrics['clip_auc'],
+            )
+
+        test_metrics = evaluate(
+            model,
+            loaders['test'],
+            criterion,
+            device,
+            use_amp=use_amp,
+            threshold=best_threshold,
+        )
 
         logger.info(
-            'Test (best epoch %d) | loss=%.4f clip_acc=%.3f clip_f1=%.3f clip_auc=%.3f',
+            'Test (best epoch %d, thr=%.2f) | loss=%.4f clip_acc=%.3f clip_f1=%.3f clip_auc=%.3f',
             best_epoch,
+            best_threshold,
             test_metrics['loss'],
             test_metrics['clip_acc'],
             test_metrics['clip_f1'],
@@ -377,6 +436,7 @@ def run_training(cfg: ExperimentConfig, device_str: str | None = None) -> dict[s
         )
         if wb_run is not None:
             wb_run.summary['best_epoch'] = best_epoch
+            wb_run.summary['best_threshold'] = best_threshold
             wb_run.summary[f'best_val/{cfg.train.monitor_metric}'] = best_score
             for k, v in test_metrics.items():
                 wb_run.summary[f'test/{k}'] = v
@@ -386,6 +446,7 @@ def run_training(cfg: ExperimentConfig, device_str: str | None = None) -> dict[s
             'best_checkpoint': best_ckpt,
             'best_epoch': best_epoch,
             'best_score': best_score,
+            'best_threshold': best_threshold,
             'test_metrics': test_metrics,
         }
     finally:
